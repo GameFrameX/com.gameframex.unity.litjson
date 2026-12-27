@@ -1,3 +1,10 @@
+## [1.2.6](https://github.com/gameframex/com.gameframex.unity.litjson/compare/1.2.5...1.2.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* **litjson:** 无法表示的数字改抛 JsonException，Int64 转 Int32 改为 checked ([b8c991f](https://github.com/gameframex/com.gameframex.unity.litjson/commit/b8c991f5506ba3c740aadb1a860b505eb199fdd0))
+
 ## [1.2.5](https://github.com/gameframex/com.gameframex.unity.litjson/compare/1.2.4...1.2.5) (2026-11-10)
 
 
