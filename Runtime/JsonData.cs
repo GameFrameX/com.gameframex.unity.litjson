@@ -881,11 +881,12 @@ namespace GameFrameX.LitJSON.Runtime
         /// </summary>
         /// <remarks>
         /// Explicitly converts a <see cref="JsonData"/> to an <see cref="Int32"/>.
-        /// When the instance holds an <see cref="Int64"/>, the value may be truncated.
+        /// When the instance holds an <see cref="Int64"/> outside the <see cref="Int32"/> range, an <see cref="OverflowException"/> is thrown.
         /// </remarks>
         /// <param name="data">要转换的 <see cref="JsonData"/> 实例 / The <see cref="JsonData"/> instance to convert</param>
         /// <returns>实例持有的 32 位整数值 / The 32-bit integer value held by the instance</returns>
         /// <exception cref="InvalidCastException">当实例既不持有 32 位整数也不持有 64 位长整数时抛出 / Thrown when the instance holds neither an int nor a long</exception>
+        /// <exception cref="OverflowException">当实例持有的 64 位整数超出 32 位范围时抛出 / Thrown when the Int64 value doesn't fit in an Int32</exception>
         [UnityEngine.Scripting.Preserve]
         public static explicit operator int(JsonData data)
         {
@@ -895,8 +896,8 @@ namespace GameFrameX.LitJSON.Runtime
                     "Instance of JsonData doesn't hold an int");
             }
 
-            // cast may truncate data... but that's up to the user to consider
-            return data.type == JsonType.Int ? data.inst_int : (int)data.inst_long;
+            // 超出 Int32 范围的 Int64 不能静默截断，否则会被读成错误的业务码。
+            return data.type == JsonType.Int ? data.inst_int : checked((int)data.inst_long);
         }
 
         /// <summary>

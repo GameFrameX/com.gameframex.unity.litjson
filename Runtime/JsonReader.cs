@@ -419,9 +419,8 @@ namespace GameFrameX.LitJSON.Runtime
                 return;
             }
 
-            // Shouldn't happen, but just in case, return something
-            token = JsonToken.Int;
-            token_value = 0;
+            // 超出 Int64/UInt64 范围或溢出 Double 的数字无法表示，必须报错，不能兜底成 0。
+            throw new JsonException(string.Format("Invalid number '{0}'", number));
         }
 
         private void ProcessSymbol()
