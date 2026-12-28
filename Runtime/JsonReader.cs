@@ -431,6 +431,14 @@ namespace GameFrameX.LitJSON.Runtime
                 double n_double;
                 if (double.TryParse(number, NumberStyles.Any, CultureInfo.InvariantCulture, out n_double))
                 {
+                    // 超出 double 范围的数在不同运行时表现不一致：.NET 解析成 Infinity，Unity 解析失败。
+                    // 两者都按无法表示处理，和超出 UInt64 的整数一样报错。
+                    // / Numbers beyond the double range parse as Infinity on .NET but fail on Unity; reject both.
+                    if (double.IsInfinity(n_double) || double.IsNaN(n_double))
+                    {
+                        throw new JsonException(string.Format("Invalid number '{0}'", number));
+                    }
+
                     token = JsonToken.Double;
                     token_value = n_double;
 
