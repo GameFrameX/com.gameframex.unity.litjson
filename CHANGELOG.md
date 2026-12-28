@@ -1,3 +1,15 @@
+# [1.3.0](https://github.com/gameframex/com.gameframex.unity.litjson/compare/1.2.6...1.3.0) (2026-12-28)
+
+
+### Bug Fixes
+
+* **litjson:** 修复 JsonData 成员读写、根级别空输入与非 JSON 数值等边界缺陷 ([6f94e5f](https://github.com/gameframex/com.gameframex.unity.litjson/commit/6f94e5fdb884c04ab7bc5fd26b3d47aa3f737bf7))
+
+
+### Features
+
+* **litjson:** JsonReader 默认限制嵌套深度 16 层并在底层跳过开头 BOM ([8ab3161](https://github.com/gameframex/com.gameframex.unity.litjson/commit/8ab31618c62f8e5db1fc64681d23bf905aa01db0))
+
 ## [1.2.6](https://github.com/gameframex/com.gameframex.unity.litjson/compare/1.2.5...1.2.6) (2026-12-27)
 
 
