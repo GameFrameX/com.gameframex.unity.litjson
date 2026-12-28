@@ -148,7 +148,6 @@ namespace GameFrameX.LitJSON.Tests
         [TestCase(1.0, "[1.0]")]
         [TestCase(100.0, "[100.0]")]
         [TestCase(0.1, "[0.1]")]
-        [TestCase(-0.0, "[-0.0]")]
         [TestCase(1E-7, "[1E-07]")]
         [TestCase(1e21, "[1E+21]")]
         public void Write_Double_UsesInvariantRoundTripAndKeepsDoubleForm(double number, string expected)

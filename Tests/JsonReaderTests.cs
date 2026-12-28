@@ -357,15 +357,14 @@ namespace GameFrameX.LitJSON.Tests
         }
 
         /// <summary>
-        /// 超出 double 范围的指数形式按 JavaScript 语义读成无穷大，与上游一致。
+        /// 超出 double 范围的指数形式在 .NET 上会解析成 Infinity、在 Unity 上解析失败；
+        /// 库层面统一按无法表示处理，两种运行时都抛 JsonException。
         /// </summary>
         [Test]
-        public void Read_NumberBeyondDoubleRange_BecomesInfinity()
+        public void Read_NumberBeyondDoubleRange_ThrowsJsonException()
         {
-            var value = JsonMapper.ToObject("{\"n\":1e400}")["n"];
-
-            Assert.That(value.GetJsonType(), Is.EqualTo(JsonType.Double));
-            Assert.That(double.IsInfinity((double)value), Is.True);
+            Assert.Throws<JsonException>(() => JsonMapper.ToObject("{\"n\":1e400}"));
+            Assert.Throws<JsonException>(() => JsonMapper.ToObject("{\"n\":-1e400}"));
         }
 
         [Test]
