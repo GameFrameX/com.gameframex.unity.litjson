@@ -81,9 +81,11 @@ namespace GameFrameX.LitJSON.Runtime
         private Stack<int> automaton_stack;
         private int current_input;
         private int current_symbol;
+        private int depth;
         private bool end_of_json;
         private bool end_of_input;
         private Lexer lexer;
+        private int max_depth;
         private bool parser_in_string;
         private bool parser_return;
         private bool read_started;
@@ -135,6 +137,41 @@ namespace GameFrameX.LitJSON.Runtime
         {
             get { return skip_non_members; }
             set { skip_non_members = value; }
+        }
+
+        /// <summary>
+        /// 默认允许的最大嵌套深度。
+        /// </summary>
+        /// <remarks>
+        /// The default maximum nesting depth.
+        /// </remarks>
+        public const int DefaultMaxDepth = 16;
+
+        /// <summary>
+        /// 获取或设置允许的最大嵌套深度，对象和数组各算一层，根为 1。默认为 <see cref="DefaultMaxDepth" />。
+        /// </summary>
+        /// <remarks>
+        /// Gets or sets the maximum allowed nesting depth; each object or array counts as one level and the root is 1.
+        /// Defaults to <see cref="DefaultMaxDepth" />.
+        /// <para>
+        /// 反序列化按嵌套层级递归读取，没有上限时深层正文会耗尽调用栈；超过上限时 <see cref="Read" /> 抛出 <see cref="JsonException" />。
+        /// / Deserialization recurses per nesting level; without a limit a deeply nested body exhausts the call stack.
+        /// <see cref="Read" /> throws <see cref="JsonException" /> once the limit is exceeded.
+        /// </para>
+        /// </remarks>
+        [UnityEngine.Scripting.Preserve]
+        public int MaxDepth
+        {
+            get { return max_depth; }
+            set
+            {
+                if (value < 1)
+                {
+                    throw new ArgumentOutOfRangeException("value", "MaxDepth must be at least 1.");
+                }
+
+                max_depth = value;
+            }
         }
 
         /// <summary>
@@ -236,7 +273,16 @@ namespace GameFrameX.LitJSON.Runtime
             automaton_stack.Push((int)ParserToken.End);
             automaton_stack.Push((int)ParserToken.Text);
 
+            // 只接受文本开头的 BOM（U+FEFF）。RFC 8259 不允许 BOM，但 Windows 工具链、旧网关和静态文件常在开头写入；
+            // 词法层把它当作非法字符，所以进入词法分析前先消费掉。正文中出现的 BOM 仍然报错。
+            // Accept a BOM only at the very start of the text; a BOM elsewhere is still a lexical error.
+            if (reader.Peek() == 0xFEFF)
+            {
+                reader.Read();
+            }
+
             lexer = new Lexer(reader);
+            max_depth = DefaultMaxDepth;
 
             end_of_input = false;
             end_of_json = false;
@@ -427,21 +473,25 @@ namespace GameFrameX.LitJSON.Runtime
         {
             if (current_symbol == '[')
             {
+                EnterDepth();
                 token = JsonToken.ArrayStart;
                 parser_return = true;
             }
             else if (current_symbol == ']')
             {
+                ExitDepth();
                 token = JsonToken.ArrayEnd;
                 parser_return = true;
             }
             else if (current_symbol == '{')
             {
+                EnterDepth();
                 token = JsonToken.ObjectStart;
                 parser_return = true;
             }
             else if (current_symbol == '}')
             {
+                ExitDepth();
                 token = JsonToken.ObjectEnd;
                 parser_return = true;
             }
@@ -493,6 +543,25 @@ namespace GameFrameX.LitJSON.Runtime
                 token = JsonToken.Boolean;
                 token_value = true;
                 parser_return = true;
+            }
+        }
+
+        private void EnterDepth()
+        {
+            // 读取嵌套容器时按层级递归，没有上限会耗尽调用栈。
+            if (depth >= max_depth)
+            {
+                throw new JsonException(string.Format("Maximum nesting depth {0} exceeded", max_depth));
+            }
+
+            depth++;
+        }
+
+        private void ExitDepth()
+        {
+            if (depth > 0)
+            {
+                depth--;
             }
         }
 
@@ -552,6 +621,8 @@ namespace GameFrameX.LitJSON.Runtime
         /// </summary>
         /// <remarks>
         /// Reads the next token from the JSON text.
+        /// 嵌套深度超过 <see cref="MaxDepth" /> 时抛出 <see cref="JsonException" />。
+        /// / Throws <see cref="JsonException" /> when nesting exceeds <see cref="MaxDepth" />.
         /// </remarks>
         /// <returns>如果成功读取下一个词法单元，则为 <c>true</c>；否则为 <c>false</c>。/ <c>true</c> if the next token was read successfully; otherwise, <c>false</c>.</returns>
         [UnityEngine.Scripting.Preserve]
@@ -565,6 +636,7 @@ namespace GameFrameX.LitJSON.Runtime
             if (end_of_json)
             {
                 end_of_json = false;
+                depth = 0;
                 automaton_stack.Clear();
                 automaton_stack.Push((int)ParserToken.End);
                 automaton_stack.Push((int)ParserToken.Text);
