@@ -551,7 +551,22 @@ namespace GameFrameX.LitJSON.Runtime
 
         private static object ReadValue(Type inst_type, JsonReader reader)
         {
+            // JsonData 类型的成员按树读取：对象和数组交给包装器路径，而不是按 DTO 反射逐个成员赋值。
+            // / Members typed JsonData are read as trees via the wrapper path, not reflected as DTO members.
+            if (inst_type == typeof(JsonData))
+            {
+                return ReadValue(
+                    delegate { return new JsonData(); }, reader);
+            }
+
             reader.Read();
+
+            // 输入已经耗尽却还在取值（空文本、根级别只写了数字等），不能返回 null 让调用方在拆箱时崩溃。
+            // / No value was read (empty text, a bare root number, ...): fail instead of returning null and crashing on unboxing.
+            if (reader.Token == JsonToken.None)
+            {
+                throw new JsonException("Input doesn't evaluate to proper JSON text");
+            }
 
             if (reader.Token == JsonToken.ArrayEnd)
             {
@@ -617,18 +632,12 @@ namespace GameFrameX.LitJSON.Runtime
                     return importer(reader.Value);
                 }
 
-                // Maybe it's an enum
-#if NETSTANDARD1_5
-                if (value_type.IsEnum())
+                // Maybe it's an enum. 只有整数才能映射到枚举成员，字符串等其它值走下面的类型不匹配报错。
+                // / Only integral values map to enum members; anything else falls through to the type-mismatch error.
+                if (value_type.IsEnum && IsIntegral(reader.Value))
                 {
                     return Enum.ToObject(value_type, reader.Value);
                 }
-#else
-                if (value_type.IsEnum)
-                {
-                    return Enum.ToObject(value_type, reader.Value);
-                }
-#endif
                 // Try using an implicit conversion operator
                 var conv_op = GetConvOp(value_type, json_type);
 
@@ -769,10 +778,43 @@ namespace GameFrameX.LitJSON.Runtime
             return instance;
         }
 
+        private static ExporterFunc LookupExporter(Type type)
+        {
+            for (var current = type; current != null; current = current.BaseType)
+            {
+                lock (custom_table_lock)
+                {
+                    if (custom_exporters_table.ContainsKey(current))
+                    {
+                        return custom_exporters_table[current];
+                    }
+                }
+
+                if (base_exporters_table.ContainsKey(current))
+                {
+                    return base_exporters_table[current];
+                }
+            }
+
+            return null;
+        }
+
+
+        private static bool IsIntegral(object value)
+        {
+            return value is int || value is long || value is ulong || value is uint ||
+                   value is byte || value is sbyte || value is short || value is ushort;
+        }
+
         private static IJsonWrapper ReadValue(WrapperFactory factory,
             JsonReader reader)
         {
             reader.Read();
+
+            if (reader.Token == JsonToken.None)
+            {
+                throw new JsonException("Input doesn't evaluate to proper JSON text");
+            }
 
             if (reader.Token == JsonToken.ArrayEnd ||
                 reader.Token == JsonToken.Null)
@@ -802,6 +844,13 @@ namespace GameFrameX.LitJSON.Runtime
 
             if (reader.Token == JsonToken.Long)
             {
+                if (reader.Value is ulong)
+                {
+                    // 超过 Int64 的整数只能留给 ulong 类型的目标；JsonData 没有对应种类，不能装进去。
+                    // / Integers above Int64 only fit ulong targets; JsonData has no kind to hold them.
+                    throw new JsonException(string.Format("Invalid number '{0}'", reader.Value));
+                }
+
                 instance.SetLong((long)reader.Value);
                 return instance;
             }
@@ -977,9 +1026,7 @@ namespace GameFrameX.LitJSON.Runtime
             table[json_type][value_type] = importer;
         }
 
-        private static void WriteValue(object obj, JsonWriter writer,
-            bool writer_is_private,
-            int depth)
+        private static void WriteValue(object obj, JsonWriter writer, int depth)
         {
             if (depth > max_nesting_depth)
             {
@@ -997,14 +1044,10 @@ namespace GameFrameX.LitJSON.Runtime
 
             if (obj is IJsonWrapper)
             {
-                if (writer_is_private)
-                {
-                    writer.TextWriter.Write(((IJsonWrapper)obj).ToJson());
-                }
-                else
-                {
-                    ((IJsonWrapper)obj).ToJson(writer);
-                }
+                // 一律经写入器输出。直接写入 JsonData 缓存的文本会跳过写入器的上下文维护：
+                // 对象里的 JsonData 成员写完后写入器仍在等待值，随后的 WritePropertyName / WriteObjectEnd 就会报错。
+                // / Always write through the writer; injecting cached text skips context bookkeeping and breaks the enclosing object.
+                ((IJsonWrapper)obj).ToJson(writer);
 
                 return;
             }
@@ -1051,7 +1094,7 @@ namespace GameFrameX.LitJSON.Runtime
 
                 foreach (var elem in (Array)obj)
                 {
-                    WriteValue(elem, writer, writer_is_private, depth + 1);
+                    WriteValue(elem, writer, depth + 1);
                 }
 
                 writer.WriteArrayEnd();
@@ -1064,7 +1107,7 @@ namespace GameFrameX.LitJSON.Runtime
                 writer.WriteArrayStart();
                 foreach (var elem in (IList)obj)
                 {
-                    WriteValue(elem, writer, writer_is_private, depth + 1);
+                    WriteValue(elem, writer, depth + 1);
                 }
 
                 writer.WriteArrayEnd();
@@ -1091,8 +1134,7 @@ namespace GameFrameX.LitJSON.Runtime
                     var propertyName = entry.Key is string ? (entry.Key as string) : Convert.ToString(entry.Key, CultureInfo.InvariantCulture);
 #endif
                     writer.WritePropertyName(propertyName);
-                    WriteValue(entry.Value, writer, writer_is_private,
-                               depth + 1);
+                    WriteValue(entry.Value, writer, depth + 1);
                 }
 
                 writer.WriteObjectEnd();
@@ -1102,22 +1144,12 @@ namespace GameFrameX.LitJSON.Runtime
 
             var obj_type = obj.GetType();
 
-            // See if there's a custom exporter for the object
-            lock (custom_table_lock)
+            // 先按运行时类型精确匹配，再沿基类链向上查找。例如 Type 类型的实例运行时是 RuntimeType，
+            // 只有走到基类 Type 才能命中为 Type 注册的导出器。
+            // / Match the runtime type exactly first, then walk the base-type chain.
+            var exporter = LookupExporter(obj_type);
+            if (exporter != null)
             {
-                if (custom_exporters_table.ContainsKey(obj_type))
-                {
-                    var exporter = custom_exporters_table[obj_type];
-                    exporter(obj, writer);
-
-                    return;
-                }
-            }
-
-            // If not, maybe there's a base exporter
-            if (base_exporters_table.ContainsKey(obj_type))
-            {
-                var exporter = base_exporters_table[obj_type];
                 exporter(obj, writer);
 
                 return;
@@ -1159,8 +1191,7 @@ namespace GameFrameX.LitJSON.Runtime
                 if (p_data.IsField)
                 {
                     writer.WritePropertyName(GetJsonPropertyName(p_data.Info));
-                    WriteValue(((FieldInfo)p_data.Info).GetValue(obj),
-                               writer, writer_is_private, depth + 1);
+                    WriteValue(((FieldInfo)p_data.Info).GetValue(obj), writer, depth + 1);
                 }
                 else
                 {
@@ -1169,8 +1200,7 @@ namespace GameFrameX.LitJSON.Runtime
                     if (p_info.CanRead)
                     {
                         writer.WritePropertyName(GetJsonPropertyName(p_data.Info));
-                        WriteValue(p_info.GetValue(obj, null),
-                                   writer, writer_is_private, depth + 1);
+                        WriteValue(p_info.GetValue(obj, null), writer, depth + 1);
                     }
                 }
             }
@@ -1210,7 +1240,7 @@ namespace GameFrameX.LitJSON.Runtime
 
                     static_writer.Reset();
 
-                    WriteValue(obj, static_writer, true, 0);
+                    WriteValue(obj, static_writer, 0);
 
                     return static_writer.ToString();
                 }
@@ -1232,7 +1262,7 @@ namespace GameFrameX.LitJSON.Runtime
         [UnityEngine.Scripting.Preserve]
         public static void ToJson(object obj, JsonWriter writer)
         {
-            WriteValue(obj, writer, false, 0);
+            WriteValue(obj, writer, 0);
         }
 
         /// <summary>

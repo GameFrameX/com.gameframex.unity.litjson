@@ -182,6 +182,8 @@ namespace GameFrameX.LitJSON.Runtime
         public JsonWriter(StringBuilder sb) :
             this(new StringWriter(sb))
         {
+            // ToString() 依赖内部 StringBuilder；传入的实例也要被记录，否则文档承诺的 ToString 永远返回空串。
+            inst_string_builder = sb;
         }
 
         /// <summary>
@@ -507,6 +509,13 @@ namespace GameFrameX.LitJSON.Runtime
         [UnityEngine.Scripting.Preserve]
         public void Write(double number)
         {
+            if (double.IsNaN(number) || double.IsInfinity(number))
+            {
+                // JSON 没有这两个值的表示法，写出去的文本无法再被解析，必须在写入时就报错。
+                // JSON has no representation for these values; the text could never be parsed back.
+                throw new JsonException("NaN and Infinity are not valid JSON numbers");
+            }
+
             DoValidation(Condition.Value);
             PutNewline();
 
@@ -532,6 +541,11 @@ namespace GameFrameX.LitJSON.Runtime
         [UnityEngine.Scripting.Preserve]
         public void Write(float number)
         {
+            if (float.IsNaN(number) || float.IsInfinity(number))
+            {
+                throw new JsonException("NaN and Infinity are not valid JSON numbers");
+            }
+
             DoValidation(Condition.Value);
             PutNewline();
 
@@ -728,6 +742,11 @@ namespace GameFrameX.LitJSON.Runtime
         [UnityEngine.Scripting.Preserve]
         public void WritePropertyName(string property)
         {
+            if (property == null)
+            {
+                throw new ArgumentNullException("property");
+            }
+
             DoValidation(Condition.Property);
             PutNewline();
             var propertyName = property == null || !lower_case_properties ? property : property.ToLowerInvariant();

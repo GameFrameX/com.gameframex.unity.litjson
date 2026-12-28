@@ -1688,7 +1688,7 @@ namespace GameFrameX.LitJSON.Runtime
                             return false;
                         }
 
-                        if (!kvp.Value.Equals(otherValue))
+                        if (!MembersEqual(kvp.Value, otherValue))
                         {
                             return false;
                         }
@@ -1709,7 +1709,7 @@ namespace GameFrameX.LitJSON.Runtime
 
                     for (var i = 0; i < inst_array.Count; i++)
                     {
-                        if (!inst_array[i].Equals(x.inst_array[i]))
+                        if (!MembersEqual(inst_array[i], x.inst_array[i]))
                         {
                             return false;
                         }
@@ -1758,6 +1758,14 @@ namespace GameFrameX.LitJSON.Runtime
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// 比较两个成员，JSON null 在容器里以 null 引用表示，直接调用 <see cref="Equals(JsonData)" /> 会抛异常。
+        /// </summary>
+        private static bool MembersEqual(JsonData a, JsonData b)
+        {
+            return a == null ? b == null : a.Equals(b);
         }
 
         /// <summary>
